@@ -52,7 +52,12 @@ test('real Sheets transport preserves suspension lookup, USER_ENTERED update and
     }
     assert.equal(config.method, 'GET');
     return response(config, { values: [updated ? ['休会', '休会'] : ['', '']] });
-  }, () => applySuspensionPaymentStatus({ studentId: 'FIXTURE-001', startYearMonth: '2026-09', endYearMonth: '2026-10' }));
+  }, () => applySuspensionPaymentStatus({
+    studentId: 'FIXTURE-001',
+    startYearMonth: '2026-09',
+    endYearMonth: '2026-11',
+    suspensionEndDate: '2026/11/01',
+  }));
   assert.equal(result.rowNumber, 14);
   assert.equal(requests.filter(item => item.method === 'PUT').length, 1);
   assert.equal(requests.length, 5);

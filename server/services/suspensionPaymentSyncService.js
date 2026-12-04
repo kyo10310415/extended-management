@@ -202,6 +202,7 @@ async function processPendingApplications(client) {
           studentId: record.student_id,
           startYearMonth: record.start_year_month,
           endYearMonth: record.end_year_month,
+          suspensionEndDate: record.suspension_end_date,
         });
         await client.query(
           `UPDATE suspension_payment_syncs

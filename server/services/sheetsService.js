@@ -230,19 +230,26 @@ export function parseSuspensionApplicationRows(rows, firstRowNumber = 2) {
 }
 
 /**
- * 支払いは前月末に実施されるため、休会期間の各月を1か月前へずらして
- * 支払い状況シート上の連続セル範囲を作る。
+ * 終了日が月初の場合はその日から復帰するため、終了月を休会期間に含めない。
+ * 支払いは前月末に実施されるため、対象の休会月を1か月前へずらす。
  */
 export function buildSuspensionPaymentPlan({
   headerValues,
   startYearMonth,
   endYearMonth,
+  suspensionEndDate,
   firstColumnNumber = 14,
 }) {
+  const endsOnFirstDay = /^\d{4}[/-]\d{1,2}[/-]0?1(?:\s|$)/.test(
+    String(suspensionEndDate ?? '').trim()
+  );
   const paymentStartYearMonth = addMonthsToYearMonth(startYearMonth, -1);
-  const paymentEndYearMonth = addMonthsToYearMonth(endYearMonth, -1);
+  const paymentEndYearMonth = addMonthsToYearMonth(endYearMonth, endsOnFirstDay ? -2 : -1);
   if (!paymentStartYearMonth || !paymentEndYearMonth) {
     throw new Error('休会開始月または休会終了月が不正です。');
+  }
+  if (paymentEndYearMonth < paymentStartYearMonth) {
+    throw new Error('復帰日より前に反映対象の休会月がありません。');
   }
 
   const startIndex = headerValues
@@ -425,6 +432,7 @@ export async function applySuspensionPaymentStatus({
   studentId,
   startYearMonth,
   endYearMonth,
+  suspensionEndDate,
 }) {
   const sheets = await getAutomationSheetsClient();
   const escapedSheetName = PAYMENT_STATUS_SHEET_NAME.replace(/'/g, "''");
@@ -448,6 +456,7 @@ export async function applySuspensionPaymentStatus({
     headerValues,
     startYearMonth,
     endYearMonth,
+    suspensionEndDate,
     firstColumnNumber,
   });
   const targetRange = `'${escapedSheetName}'!${plan.startColumn}${rowNumber}:${plan.endColumn}${rowNumber}`;

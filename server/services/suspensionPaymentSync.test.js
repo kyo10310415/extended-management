@@ -113,6 +113,33 @@ test('支払い状況シートの年月が欠けている場合は書き込み�
   );
 });
 
+test('月初の復帰日は休会月に含めず、2027/4/1復帰なら支払いは2026/12〜2027/2', () => {
+  assert.deepEqual(buildSuspensionPaymentPlan({
+    headerValues: ['2026/12', '2027/1', '2027/2'],
+    startYearMonth: '2027-01',
+    endYearMonth: '2027-04',
+    suspensionEndDate: '2027/04/01',
+    firstColumnNumber: columnLetterToNumber('BF'),
+  }), {
+    startYearMonth: '2026-12',
+    endYearMonth: '2027-02',
+    startColumn: 'BF',
+    endColumn: 'BH',
+    monthCount: 3,
+  });
+});
+
+test('月途中の復帰日はその月の休会分を残す', () => {
+  const plan = buildSuspensionPaymentPlan({
+    headerValues: ['2026/12', '2027/1'],
+    startYearMonth: '2027-01',
+    endYearMonth: '2027-02',
+    suspensionEndDate: '2027-02-10',
+  });
+  assert.equal(plan.monthCount, 2);
+  assert.equal(plan.endYearMonth, '2027-01');
+});
+
 test('列記号はZ以降も列番号へ変換できる', () => {
   assert.equal(columnLetterToNumber('N'), 14);
   assert.equal(columnLetterToNumber('BB'), 54);
