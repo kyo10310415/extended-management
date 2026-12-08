@@ -1,3 +1,5 @@
+import { ENTRY_PLAN_EXAMINATION_AMOUNTS } from '../../shared/entryPlanExamination.js';
+
 export const ENTRY_PLAN_NAME = 'エントリープラン';
 export const MAX_EXTENSION_CYCLE = 10;
 export const UPSELL_EXAMINATION_RESULT = 'アップセル';
@@ -29,6 +31,9 @@ export function getEntryPlanExaminationCycle(adjustedMonths) {
  */
 export function getExaminationRevenueAmount(plan, examinationResult) {
   if (plan === ENTRY_PLAN_NAME) {
+    if (Object.hasOwn(ENTRY_PLAN_EXAMINATION_AMOUNTS, examinationResult)) {
+      return ENTRY_PLAN_EXAMINATION_AMOUNTS[examinationResult];
+    }
     if (examinationResult === '延長') return 5980;
     if (examinationResult === UPSELL_EXAMINATION_RESULT) return 22000;
     return null;

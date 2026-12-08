@@ -15,7 +15,13 @@ import {
 } from './proPlanExternalService.js';
 import { sendExaminationResultNotification } from './discordService.js';
 import { processPendingExaminationAutomations } from './examinationAutomationService.js';
-import { ENTRY_PLAN_NAME } from '../utils/examinationCycle.js';
+import {
+  ENTRY_PLAN_NAME,
+  getEntryPlanExaminationCycle,
+  getExaminationRevenueAmount,
+  isActiveExaminationStudent,
+} from '../utils/examinationCycle.js';
+import { ENTRY_PLAN_EXAMINATION_RESULTS } from '../../shared/entryPlanExamination.js';
 
 export const MIN_EXTENSION_CYCLE = 1;
 export const MAX_EXTENSION_CYCLE = 10;
@@ -29,6 +35,7 @@ export const DISCORD_NOTIFICATION_RESULTS = Object.freeze([
   'アップセル',
   '退会',
   '永久会員',
+  ...ENTRY_PLAN_EXAMINATION_RESULTS,
 ]);
 
 let fullSyncPromise = null;
@@ -101,6 +108,7 @@ export function buildAutomaticExaminationSyncPayloads({
   formResultsByOffset,
   monthOffsets = EXAMINATION_SYNC_MONTH_OFFSETS,
   automationBaselineRow = Number.MAX_SAFE_INTEGER,
+  entryPlanBaselineRow = Number.MAX_SAFE_INTEGER,
 }) {
   const payloads = createCyclePayloads();
 
@@ -115,7 +123,21 @@ export function buildAutomaticExaminationSyncPayloads({
       const isEntryPlan = student.plan === ENTRY_PLAN_NAME;
 
       if (isEntryPlan) {
-        // EP延長審査はフォーム同期を行わず、画面からの手動入力だけを使用する。
+        const cycle = getEntryPlanExaminationCycle(adjustedMonths);
+        if (!cycle || !isActiveExaminationStudent(student)) continue;
+        const studentId = String(student.studentId ?? '').trim();
+        if (!studentId) continue;
+        const result = getAutomaticResult(
+          formResultsByOffset.get(monthOffset)?.entryPlanResultsByStudent,
+          studentId,
+          entryPlanBaselineRow
+        );
+        if (result.automationEligible && ENTRY_PLAN_EXAMINATION_RESULTS.includes(result.result)) {
+          payloads.get(cycle).set(studentId, {
+            ...result,
+            entryPlanRevenueAmount: getExaminationRevenueAmount(ENTRY_PLAN_NAME, result.result),
+          });
+        }
         continue;
       }
 
@@ -184,6 +206,7 @@ export async function applyAutomaticExaminationResults({
     return DISCORD_NOTIFICATION_RESULTS.includes(result) ? result : null;
   });
   const automationEligibility = entries.map(() => true);
+  const entryPlanRevenueAmounts = entries.map(([, value]) => value.entryPlanRevenueAmount ?? null);
   const mappedCount = automaticResults.filter(Boolean).length;
   const examinationResultColumn = `examination_result_${cycle}`;
   const manualOverrideColumn = `examination_result_manual_override_${cycle}`;
@@ -192,11 +215,12 @@ export async function applyAutomaticExaminationResults({
   const discordResultLabelColumn = `discord_notification_result_label_${cycle}`;
   const revenuePendingColumn = `revenue_extension_pending_${cycle}`;
   const revenueCompletedColumn = `revenue_extension_completed_${cycle}`;
+  const revenueAmountColumn = `revenue_extension_amount_${cycle}`;
   const manualResultIsLocked = `COALESCE(student_extensions.${manualOverrideColumn}, FALSE)
-         AND NOT (
+         AND (EXCLUDED.${revenueAmountColumn} IS NOT NULL OR NOT (
            COALESCE(BTRIM(student_extensions.${examinationResultColumn}), '')
              = ANY($5::text[])
-         )`;
+         ))`;
 
   await pool.query(
     `INSERT INTO student_extensions (
@@ -206,6 +230,7 @@ export async function applyAutomaticExaminationResults({
        ${discordPendingColumn},
        ${discordResultLabelColumn},
        ${revenuePendingColumn},
+       ${revenueAmountColumn},
        updated_at
      )
      SELECT source.student_id,
@@ -218,16 +243,20 @@ export async function applyAutomaticExaminationResults({
             ),
             source.discord_result_label,
             COALESCE(
-              source.automation_eligible AND source.examination_result = '延長',
+              source.automation_eligible AND (
+                source.examination_result = '延長' OR source.entry_plan_revenue_amount IS NOT NULL
+              ),
               FALSE
             ),
+            source.entry_plan_revenue_amount,
             CURRENT_TIMESTAMP
-       FROM unnest($1::text[], $2::text[], $3::text[], $4::boolean[])
+       FROM unnest($1::text[], $2::text[], $3::text[], $4::boolean[], $7::integer[])
          AS source(
            student_id,
            examination_result,
            discord_result_label,
-           automation_eligible
+           automation_eligible,
+           entry_plan_revenue_amount
          )
      ON CONFLICT (student_id)
      DO UPDATE SET
@@ -238,6 +267,7 @@ export async function applyAutomaticExaminationResults({
        END,
        ${manualOverrideColumn} = CASE
          WHEN COALESCE(student_extensions.${manualOverrideColumn}, FALSE)
+          AND EXCLUDED.${revenueAmountColumn} IS NULL
           AND COALESCE(BTRIM(student_extensions.${examinationResultColumn}), '')
               = ANY($5::text[])
            THEN FALSE
@@ -268,9 +298,16 @@ export async function applyAutomaticExaminationResults({
          WHEN COALESCE(EXCLUDED.${revenuePendingColumn}, FALSE)
           AND NOT COALESCE(student_extensions.${revenueCompletedColumn}, FALSE)
            THEN TRUE
-         WHEN EXCLUDED.${examinationResultColumn} IS DISTINCT FROM '延長'
+         WHEN NOT COALESCE(EXCLUDED.${revenuePendingColumn}, FALSE)
            THEN FALSE
          ELSE student_extensions.${revenuePendingColumn}
+       END,
+       ${revenueAmountColumn} = CASE
+         WHEN NOT (${manualResultIsLocked})
+          AND EXCLUDED.${revenueAmountColumn} IS NOT NULL
+          AND NOT COALESCE(student_extensions.${revenueCompletedColumn}, FALSE)
+           THEN EXCLUDED.${revenueAmountColumn}
+         ELSE student_extensions.${revenueAmountColumn}
        END,
        updated_at = CASE
          WHEN NOT (${manualResultIsLocked})
@@ -286,6 +323,7 @@ export async function applyAutomaticExaminationResults({
       automationEligibility,
       AUTOMATICALLY_OVERRIDABLE_MANUAL_RESULTS,
       DISCORD_NOTIFICATION_RESULTS,
+      entryPlanRevenueAmounts,
     ]
   );
 
@@ -481,6 +519,20 @@ export async function advanceExaminationFormSyncState({
   );
 }
 
+export async function getOrInitializeEntryPlanExaminationBaseline({
+  pool,
+  currentMaxSourceRowNumber,
+}) {
+  const { rows } = await pool.query(
+    `UPDATE examination_form_sync_state
+        SET ep_last_processed_row = COALESCE(ep_last_processed_row, $1)
+      WHERE singleton_id = TRUE
+      RETURNING ep_last_processed_row`,
+    [currentMaxSourceRowNumber]
+  );
+  return rows[0].ep_last_processed_row;
+}
+
 async function performFullAutomaticExaminationResultSync({
   pool,
   monthOffsets,
@@ -543,6 +595,10 @@ async function performFullAutomaticExaminationResultSync({
     pool,
     currentMaxSourceRowNumber,
   });
+  const entryPlanBaselineRow = await getOrInitializeEntryPlanExaminationBaseline({
+    pool,
+    currentMaxSourceRowNumber,
+  });
 
   const payloads = buildAutomaticExaminationSyncPayloads({
     students,
@@ -551,6 +607,7 @@ async function performFullAutomaticExaminationResultSync({
     formResultsByOffset,
     monthOffsets,
     automationBaselineRow: syncState.lastProcessedRow,
+    entryPlanBaselineRow,
   });
 
   let syncedCount = 0;
@@ -569,6 +626,12 @@ async function performFullAutomaticExaminationResultSync({
     pool,
     currentMaxSourceRowNumber,
   });
+  await pool.query(
+    `UPDATE examination_form_sync_state
+        SET ep_last_processed_row = GREATEST(ep_last_processed_row, $1)
+      WHERE singleton_id = TRUE`,
+    [currentMaxSourceRowNumber]
+  );
 
   const discordNotifications = await processPendingExaminationDiscordNotifications({ pool });
   const examinationAutomations = await processPendingExaminationAutomations({ pool });

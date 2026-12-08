@@ -1,6 +1,7 @@
 import { useIsCrew } from '../session'
 import { useState, useMemo, useCallback } from 'react'
 import { isExaminationOverdue } from '../utils/examinationStatus'
+import { ENTRY_PLAN_EXAMINATION_RESULTS } from '../../shared/entryPlanExamination.js'
 
 function StudentTable({
   students,
@@ -9,7 +10,7 @@ function StudentTable({
   showExaminationColumn,
   showStatusColumn,
   showLessonDatesColumn = false,
-  allowUpsell = false,
+  entryPlan = false,
 }) {
   const isCrew = useIsCrew()
   const [editingStudent, setEditingStudent] = useState(null)
@@ -79,8 +80,8 @@ function StudentTable({
 
   const handleSave = useCallback(async (studentId) => {
     if (isCrew) return performSave(studentId, false)
-    const notificationResults = allowUpsell
-      ? ['延長', 'アップセル', '退会', '永久会員']
+    const notificationResults = entryPlan
+      ? [...ENTRY_PLAN_EXAMINATION_RESULTS, '退会', '永久会員']
       : ['延長', '退会', '永久会員']
     const changedToNotificationResult = notificationResults.includes(formData.examination_result)
       && originalExaminationResult !== formData.examination_result
@@ -93,7 +94,7 @@ function StudentTable({
     await performSave(studentId, false)
   }, [
     isCrew,
-    allowUpsell,
+    entryPlan,
     formData.examination_result,
     originalExaminationResult,
     originalDiscordNotificationSent,
@@ -421,8 +422,18 @@ function StudentTable({
                           className="px-2 py-1 border border-gray-300 rounded text-xs w-full"
                         >
                           <option value="">選択</option>
-                          <option value="延長">延長</option>
-                          {allowUpsell && <option value="アップセル">アップセル</option>}
+                          {entryPlan ? (
+                            <>
+                              {['延長', 'アップセル'].includes(formData.examination_result) && (
+                                <option value={formData.examination_result} disabled>
+                                  {formData.examination_result}（過去の結果）
+                                </option>
+                              )}
+                              {ENTRY_PLAN_EXAMINATION_RESULTS.map(result => (
+                                <option key={result} value={result}>{result}</option>
+                              ))}
+                            </>
+                          ) : <option value="延長">延長</option>}
                           <option value="在籍">在籍</option>
                           <option value="退会">退会</option>
                           <option value="永久会員">永久会員</option>
@@ -432,7 +443,10 @@ function StudentTable({
                       ) : (
                         <div className="flex flex-col items-start gap-1">
                           <span className={`px-1 py-0.5 text-[11px] leading-tight rounded-full ${
-                            student.extensionData?.examination_result === '延長'
+                            (student.extensionData?.examination_result === '延長'
+                              || (entryPlan && ENTRY_PLAN_EXAMINATION_RESULTS.includes(
+                                student.extensionData?.examination_result
+                              )))
                               ? 'bg-green-100 text-green-800'
                               : student.extensionData?.examination_result === 'アップセル'
                               ? 'bg-cyan-100 text-cyan-800'

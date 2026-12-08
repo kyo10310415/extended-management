@@ -3,7 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildAutomaticExaminationResultsByStudent,
+  buildSalesForecastAmountUpdate,
   mapExaminationFormResult,
+  mapEntryPlanExaminationFormResult,
 } from './sheetsService.js';
 import {
   AUTOMATICALLY_OVERRIDABLE_MANUAL_RESULTS,
@@ -12,6 +14,7 @@ import {
   buildAutomaticExaminationSyncPayloads,
   canAutomaticallyOverwriteExaminationResult,
   getOrInitializeExaminationFormSyncState,
+  getOrInitializeEntryPlanExaminationBaseline,
   isValidExtensionCycle,
 } from './examinationResultSyncService.js';
 import {
@@ -67,6 +70,25 @@ test('同じ年月・学籍番号では最新回答を採用し、指定外の�
   assert.equal(results['OLTS240004-DD'], undefined);
 });
 
+test('EP専用のI列を取り込み、従来の延長や他プラン向けの値は無視する', () => {
+  const rows = [
+    ['2026/08/01', '', '', 'EP-A', '', '', '', 'スタンダード（EP専用）'],
+    ['2026/08/02', '', '', 'EP-B', '', '', '', 'プレミアム（EP専用）'],
+    ['2026/08/03', '', '', 'EP-C', '', '', '', 'EP継続'],
+    ['2026/08/04', '', '', 'EP-C', '', '', '', '延長'],
+    ['2026/08/04', '', '', 'EP-D', '', '', '', '延長'],
+  ];
+  const ep = buildAutomaticExaminationResultsByStudent(rows, '2026-08', {
+    mapResult: mapEntryPlanExaminationFormResult,
+    ignoreUnmapped: true,
+  });
+  assert.deepEqual(Object.values(ep).map(row => row.result), ['スタンダード', 'プレミアム', 'EP継続']);
+  assert.equal(ep['EP-C'].sourceRowNumber, 4);
+  const ordinary = buildAutomaticExaminationResultsByStudent(rows, '2026-08');
+  assert.deepEqual(Object.keys(ordinary), ['EP-C', 'EP-D']);
+  assert.equal(ordinary['EP-D'].result, '延長');
+});
+
 test('拡張サイクルは1回目から10回目だけを許可する', () => {
   assert.equal(isValidExtensionCycle(1), true);
   assert.equal(isValidExtensionCycle(10), true);
@@ -92,6 +114,14 @@ test('審査結果と契約プランから売上予測へ入力する金額を�
   assert.equal(getExaminationRevenueAmount('通常プラン', '延長'), 22000);
   assert.equal(getExaminationRevenueAmount('通常プラン', 'アップセル'), null);
   assert.equal(getExaminationRevenueAmount('エントリープラン', '退会'), null);
+  for (const [result, amount] of [['スタンダード', 22000], ['プレミアム', 55000], ['EP継続', 5980]]) {
+    assert.equal(getExaminationRevenueAmount('エントリープラン', result), amount);
+    assert.equal(getExaminationRevenueAmount('通常プラン', result), null);
+    const update = buildSalesForecastAmountUpdate(amount);
+    assert.deepEqual(update.requestBody.values, [Array(6).fill(amount.toLocaleString('en-US'))]);
+    assert.equal(getExaminationDiscordWebhookEnvName(result), 'EXAMINATION_DISCORD_WEBHOOK_URL');
+    assert.match(buildExaminationResultDiscordMessage({ resultLabel: result }).content, new RegExp(`審査結果：${result}`));
+  }
 });
 
 test('手動入力した未払い・音信不通だけは自動結果で上書きできる', () => {
@@ -161,7 +191,7 @@ test('バックグラウンド同期は画面と同じ月数・ステータス�
   assert.equal(payloads.get(1).has('OLTS-D'), false);
 });
 
-test('エントリープランはフォーム回答から審査結果を自動同期しない', () => {
+test('EP専用回答はEPの基準行より後のアクティブな審査対象だけを同期する', () => {
   const students = [
     {
       studentId: 'OLTS-ENTRY-3',
@@ -176,11 +206,24 @@ test('エントリープランはフォーム回答から審査結果を自動�
       plan: 'エントリープラン',
     },
   ];
+  for (const [studentId, status, plan] of [
+    ['OLTS-ENTRY-NEW', 'アクティブ', 'エントリープラン'],
+    ['OLTS-ENTRY-INACTIVE', '正規退会', 'エントリープラン'],
+    ['OLTS-ORDINARY', 'アクティブ', '通常プラン'],
+  ]) {
+    students.push({ studentId, status, plan, lessonStartDate: lessonStartDateForMonth(5) });
+  }
   const formResultsByOffset = new Map([[0, {
     available: true,
     resultsByStudent: {
       'OLTS-ENTRY-3': { result: '延長', sourceValue: '延長', sourceRowNumber: 201 },
       'OLTS-ENTRY-4': { result: '永久会員', sourceValue: '永久会員', sourceRowNumber: 202 },
+    },
+    entryPlanResultsByStudent: {
+      'OLTS-ENTRY-4': { result: 'スタンダード', sourceRowNumber: 210 },
+      'OLTS-ENTRY-NEW': { result: 'プレミアム', sourceRowNumber: 211 },
+      'OLTS-ENTRY-INACTIVE': { result: 'EP継続', sourceRowNumber: 212 },
+      'OLTS-ORDINARY': { result: 'EP継続', sourceRowNumber: 213 },
     },
   }]]);
 
@@ -194,12 +237,19 @@ test('エントリープランはフォーム回答から審査結果を自動�
     formResultsByOffset,
     monthOffsets: [0],
     automationBaselineRow: 200,
+    entryPlanBaselineRow: 210,
   });
 
   for (const cyclePayload of payloads.values()) {
     assert.equal(cyclePayload.has('OLTS-ENTRY-3'), false);
     assert.equal(cyclePayload.has('OLTS-ENTRY-4'), false);
+    assert.equal(cyclePayload.has('OLTS-ENTRY-INACTIVE'), false);
   }
+  assert.equal(payloads.get(1).get('OLTS-ORDINARY').automationEligible, false);
+  assert.deepEqual(payloads.get(1).get('OLTS-ENTRY-NEW'), {
+    result: 'プレミアム', sourceValue: null, sourceRowNumber: 211,
+    automationEligible: true, entryPlanRevenueAmount: 55000,
+  });
 });
 
 test('DB同期SQLは未払い・音信不通を除く手動固定済みの審査結果を上書きしない', async () => {
@@ -227,7 +277,7 @@ test('DB同期SQLは未払い・音信不通を除く手動固定済みの審査
   assert.match(capturedQuery, /discord_notification_pending_7/);
   assert.match(capturedQuery, /revenue_extension_pending_7/);
   assert.match(capturedQuery, /revenue_extension_completed_7/);
-  assert.match(capturedQuery, /source\.automation_eligible AND source\.examination_result = '延長'/);
+  assert.match(capturedQuery, /source\.examination_result = '延長' OR source\.entry_plan_revenue_amount IS NOT NULL/);
   assert.match(capturedQuery, /source\.examination_result = ANY\(\$6::text\[\]\)/);
   assert.match(capturedQuery, /COALESCE\(EXCLUDED\.discord_notification_pending_7, FALSE\)/);
   assert.match(capturedQuery, /WHEN COALESCE\(student_extensions\.examination_result_manual_override_7, FALSE\)/);
@@ -239,9 +289,39 @@ test('DB同期SQLは未払い・音信不通を除く手動固定済みの審査
     ['延長', '退会', '永久会員'],
     [true, true, true],
     ['未払い', '音信不通'],
-    ['延長', 'アップセル', '退会', '永久会員'],
+    ['延長', 'アップセル', '退会', '永久会員', 'スタンダード', 'プレミアム', 'EP継続'],
+    [null, null, null],
   ]);
   assert.deepEqual(result, { syncedCount: 3, mappedCount: 3 });
+});
+
+test('EP自動入力はフォームの結果名と整数の月額を通知・売上待ちへ渡す', async () => {
+  await applyAutomaticExaminationResults({
+    pool: { async query(sql, params) {
+      assert.match(sql, /\$7::integer\[\]/);
+      assert.match(sql, /EXCLUDED\.revenue_extension_amount_1 IS NOT NULL OR NOT/);
+      assert.deepEqual(params[1], ['スタンダード', 'プレミアム', 'EP継続']);
+      assert.deepEqual(params[2], params[1]);
+      assert.deepEqual(params[6], [22000, 55000, 5980]);
+    } },
+    cycle: 1,
+    automaticResultsByStudent: new Map([
+      ['EP-A', { result: 'スタンダード', automationEligible: true, entryPlanRevenueAmount: 22000 }],
+      ['EP-B', { result: 'プレミアム', automationEligible: true, entryPlanRevenueAmount: 55000 }],
+      ['EP-C', { result: 'EP継続', automationEligible: true, entryPlanRevenueAmount: 5980 }],
+    ]),
+  });
+});
+
+test('EPの初回同期は通常側の基準を使わずに独自の基準行を設定する', async () => {
+  let baseline = null;
+  const pool = { async query(sql, [maxRow]) {
+    assert.match(sql, /SET ep_last_processed_row = COALESCE\(ep_last_processed_row, \$1\)/);
+    baseline ??= maxRow;
+    return { rows: [{ ep_last_processed_row: baseline }] };
+  } };
+  assert.equal(await getOrInitializeEntryPlanExaminationBaseline({ pool, currentMaxSourceRowNumber: 300 }), 300);
+  assert.equal(await getOrInitializeEntryPlanExaminationBaseline({ pool, currentMaxSourceRowNumber: 301 }), 300);
 });
 
 test('基準行以前の回答だけならDB同期を実行しない', async () => {
