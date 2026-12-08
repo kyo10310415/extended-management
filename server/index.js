@@ -320,6 +320,8 @@ async function initDatabase() {
         initialized_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
+      ALTER TABLE examination_form_sync_state
+        ADD COLUMN IF NOT EXISTS ep_last_processed_row INTEGER CHECK (ep_last_processed_row >= 1);
     `);
 
     // KPI月次スナップショットテーブルの作成

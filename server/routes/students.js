@@ -14,6 +14,7 @@ import {
   getExaminationRevenueAmount,
   UPSELL_EXAMINATION_RESULT,
 } from '../utils/examinationCycle.js';
+import { ENTRY_PLAN_EXAMINATION_RESULTS } from '../../shared/entryPlanExamination.js';
 import { saveHearingExtensionData } from '../services/studentExtensionService.js';
 import { createStudentWriteIntegrity } from '../middleware/student-write-integrity.js';
 
@@ -277,12 +278,25 @@ router.post('/:studentId', async (req, res) => {
 
     if (
       examinationResultWasManuallyChanged
-      && examination_result === UPSELL_EXAMINATION_RESULT
+      && (
+        examination_result === UPSELL_EXAMINATION_RESULT
+        || ENTRY_PLAN_EXAMINATION_RESULTS.includes(examination_result)
+      )
       && studentPlan !== ENTRY_PLAN_NAME
     ) {
       return res.status(400).json({
         success: false,
-        error: 'アップセルはエントリープランの延長審査でのみ選択できます。',
+        error: `${examination_result}はエントリープランの延長審査でのみ選択できます。`,
+      });
+    }
+
+    if (
+      examinationResultWasManuallyChanged && studentPlan === ENTRY_PLAN_NAME
+      && (examination_result === '延長' || examination_result === UPSELL_EXAMINATION_RESULT)
+    ) {
+      return res.status(400).json({
+        success: false,
+        error: 'スタンダード、プレミアム、EP継続のいずれかを選択してください。',
       });
     }
 

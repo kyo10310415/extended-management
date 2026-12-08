@@ -5,6 +5,7 @@ import {
   planSalesForecastExtension,
 } from './sheetsService.js';
 import { sendExtensionAgreementNotification } from './discordService.js';
+import { ENTRY_PLAN_EXAMINATION_RESULTS } from '../../shared/entryPlanExamination.js';
 const MIN_EXTENSION_CYCLE = 1;
 const MAX_EXTENSION_CYCLE = 10;
 
@@ -58,6 +59,7 @@ async function processRevenueExtensions({ client, cycles, studentId }) {
     const params = [];
     const studentFilter = studentId ? 'AND student_id = $1' : '';
     if (studentId) params.push(studentId);
+    params.push(ENTRY_PLAN_EXAMINATION_RESULTS);
 
     const pendingRows = await client.query(
       `SELECT student_id,
@@ -68,7 +70,8 @@ async function processRevenueExtensions({ client, cycles, studentId }) {
          FROM student_extensions
         WHERE COALESCE(${columns.revenuePending}, FALSE)
           AND NOT COALESCE(${columns.revenueCompleted}, FALSE)
-          AND ${columns.examinationResult} IN ('延長', 'アップセル')
+          AND (${columns.examinationResult} IN ('延長', 'アップセル')
+            OR ${columns.examinationResult} = ANY($${params.length}::text[]))
           ${studentFilter}
         ORDER BY student_id`,
       params

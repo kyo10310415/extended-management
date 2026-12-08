@@ -3,6 +3,7 @@ import { requestStudentUpdate } from '../utils/studentUpdate'
 import { useState, useEffect, useMemo } from 'react'
 import StudentTable from './StudentTable'
 import ExaminationHistoryExport from './ExaminationHistoryExport'
+import { ENTRY_PLAN_EXAMINATION_RESULTS } from '../../shared/entryPlanExamination.js'
 
 function getCycleForAdjustedMonths(adjustedMonths) {
   const months = Number(adjustedMonths)
@@ -389,8 +390,11 @@ function ExaminationList({ entryPlan = false }) {
               className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:ring-1 focus:ring-primary focus:border-primary"
             >
               <option value="">すべて</option>
-              <option value="延長">延長</option>
-              {entryPlan && <option value="アップセル">アップセル</option>}
+              <option value="延長">{entryPlan ? '延長（過去の結果）' : '延長'}</option>
+              {entryPlan && <option value="アップセル">アップセル（過去の結果）</option>}
+              {entryPlan && ENTRY_PLAN_EXAMINATION_RESULTS.map(result => (
+                <option key={result} value={result}>{result}</option>
+              ))}
               <option value="在籍">在籍</option>
               <option value="退会">退会</option>
               <option value="永久会員">永久会員</option>
@@ -434,7 +438,7 @@ function ExaminationList({ entryPlan = false }) {
           showExaminationColumn={true}
           showStatusColumn={true}
           showLessonDatesColumn={true}
-          allowUpsell={entryPlan}
+          entryPlan={entryPlan}
         />
       )}
     </div>

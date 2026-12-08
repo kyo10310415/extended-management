@@ -868,7 +868,11 @@ export function mapExaminationFormResult(value) {
  * B:I のフォーム回答から、対象年月の最新回答を学籍番号別に抽出する。
  * 同じ年月・学籍番号に複数回答がある場合は、B列の入力日時が最新の行を採用する。
  */
-export function buildAutomaticExaminationResultsByStudent(rows, targetYearMonth) {
+export function buildAutomaticExaminationResultsByStudent(
+  rows,
+  targetYearMonth,
+  { mapResult = mapExaminationFormResult, ignoreUnmapped = false } = {}
+) {
   const latestResponseByStudent = {};
 
   rows.forEach((row, rowIndex) => {
@@ -878,8 +882,10 @@ export function buildAutomaticExaminationResultsByStudent(rows, targetYearMonth)
     if (!inputDate || inputDate.yearMonth !== targetYearMonth || !studentId) return;
 
     const sourceValue = String(row?.[7] ?? '').trim(); // I列（B:I 内の index 7）
+    const result = mapResult(sourceValue);
+    if (ignoreUnmapped && !result) return;
     const candidate = {
-      result: mapExaminationFormResult(sourceValue),
+      result,
       sourceValue,
       sourceTimestamp: inputDate.displayValue,
       sourceRowNumber: rowIndex + 2,
@@ -902,6 +908,15 @@ export function buildAutomaticExaminationResultsByStudent(rows, targetYearMonth)
         sourceRowNumber: response.sourceRowNumber,
       }])
   );
+}
+
+export function mapEntryPlanExaminationFormResult(value) {
+  switch (String(value ?? '').trim()) {
+    case 'スタンダード（EP専用）': return 'スタンダード';
+    case 'プレミアム（EP専用）': return 'プレミアム';
+    case 'EP継続': return 'EP継続';
+    default: return null;
+  }
 }
 
 async function fetchExaminationFormRows(forceRefresh = false) {
@@ -969,6 +984,11 @@ export async function fetchAutomaticExaminationResultsForMonth(
       available: true,
       targetYearMonth,
       resultsByStudent,
+      entryPlanResultsByStudent: buildAutomaticExaminationResultsByStudent(
+        rows,
+        targetYearMonth,
+        { mapResult: mapEntryPlanExaminationFormResult, ignoreUnmapped: true }
+      ),
       maxSourceRowNumber: rows.length + 1,
     };
   } catch (error) {
