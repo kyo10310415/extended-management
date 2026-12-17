@@ -915,6 +915,7 @@ export function mapEntryPlanExaminationFormResult(value) {
     case 'スタンダード（EP専用）': return 'スタンダード';
     case 'プレミアム（EP専用）': return 'プレミアム';
     case 'EP継続': return 'EP継続';
+    case '正規退会': return '退会';
     default: return null;
   }
 }

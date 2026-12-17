@@ -77,15 +77,18 @@ test('EP専用のI列を取り込み、従来の延長や他プラン向けの�
     ['2026/08/03', '', '', 'EP-C', '', '', '', 'EP継続'],
     ['2026/08/04', '', '', 'EP-C', '', '', '', '延長'],
     ['2026/08/04', '', '', 'EP-D', '', '', '', '延長'],
+    ['2026/08/05', '', '', 'EP-E', '', '', '', ' 正規退会 '],
+    ['2026/08/06', '', '', 'EP-F', '', '', '', '無断キャンセル'],
   ];
   const ep = buildAutomaticExaminationResultsByStudent(rows, '2026-08', {
     mapResult: mapEntryPlanExaminationFormResult,
     ignoreUnmapped: true,
   });
-  assert.deepEqual(Object.values(ep).map(row => row.result), ['スタンダード', 'プレミアム', 'EP継続']);
+  assert.deepEqual(Object.values(ep).map(row => row.result), ['スタンダード', 'プレミアム', 'EP継続', '退会']);
+  assert.equal(ep['EP-F'], undefined);
   assert.equal(ep['EP-C'].sourceRowNumber, 4);
   const ordinary = buildAutomaticExaminationResultsByStudent(rows, '2026-08');
-  assert.deepEqual(Object.keys(ordinary), ['EP-C', 'EP-D']);
+  assert.deepEqual(Object.keys(ordinary), ['EP-C', 'EP-D', 'EP-E', 'EP-F']);
   assert.equal(ordinary['EP-D'].result, '延長');
 });
 
@@ -191,7 +194,7 @@ test('バックグラウンド同期は画面と同じ月数・ステータス�
   assert.equal(payloads.get(1).has('OLTS-D'), false);
 });
 
-test('EP専用回答はEPの基準行より後のアクティブな審査対象だけを同期する', () => {
+test('EP専用回答はEPの基準行より後の審査対象を同期し、正規退会済みの退会回答も扱う', () => {
   const students = [
     {
       studentId: 'OLTS-ENTRY-3',
@@ -209,6 +212,7 @@ test('EP専用回答はEPの基準行より後のアクティブな審査対象�
   for (const [studentId, status, plan] of [
     ['OLTS-ENTRY-NEW', 'アクティブ', 'エントリープラン'],
     ['OLTS-ENTRY-INACTIVE', '正規退会', 'エントリープラン'],
+    ['OLTS-ENTRY-WITHDRAWAL', '正規退会', 'エントリープラン'],
     ['OLTS-ORDINARY', 'アクティブ', '通常プラン'],
   ]) {
     students.push({ studentId, status, plan, lessonStartDate: lessonStartDateForMonth(5) });
@@ -224,6 +228,7 @@ test('EP専用回答はEPの基準行より後のアクティブな審査対象�
       'OLTS-ENTRY-NEW': { result: 'プレミアム', sourceRowNumber: 211 },
       'OLTS-ENTRY-INACTIVE': { result: 'EP継続', sourceRowNumber: 212 },
       'OLTS-ORDINARY': { result: 'EP継続', sourceRowNumber: 213 },
+      'OLTS-ENTRY-WITHDRAWAL': { result: '退会', sourceValue: '正規退会', sourceRowNumber: 214 },
     },
   }]]);
 
@@ -248,7 +253,11 @@ test('EP専用回答はEPの基準行より後のアクティブな審査対象�
   assert.equal(payloads.get(1).get('OLTS-ORDINARY').automationEligible, false);
   assert.deepEqual(payloads.get(1).get('OLTS-ENTRY-NEW'), {
     result: 'プレミアム', sourceValue: null, sourceRowNumber: 211,
-    automationEligible: true, entryPlanRevenueAmount: 55000,
+    automationEligible: true, entryPlan: true, entryPlanRevenueAmount: 55000,
+  });
+  assert.deepEqual(payloads.get(1).get('OLTS-ENTRY-WITHDRAWAL'), {
+    result: '退会', sourceValue: '正規退会', sourceRowNumber: 214,
+    automationEligible: true, entryPlan: true, entryPlanRevenueAmount: null,
   });
 });
 
@@ -291,24 +300,27 @@ test('DB同期SQLは未払い・音信不通を除く手動固定済みの審査
     ['未払い', '音信不通'],
     ['延長', 'アップセル', '退会', '永久会員', 'スタンダード', 'プレミアム', 'EP継続'],
     [null, null, null],
+    [],
   ]);
   assert.deepEqual(result, { syncedCount: 3, mappedCount: 3 });
 });
 
-test('EP自動入力はフォームの結果名と整数の月額を通知・売上待ちへ渡す', async () => {
+test('EP自動入力は結果名を通知に渡し、退会には売上予測の月額を設定しない', async () => {
   await applyAutomaticExaminationResults({
     pool: { async query(sql, params) {
       assert.match(sql, /\$7::integer\[\]/);
-      assert.match(sql, /EXCLUDED\.revenue_extension_amount_1 IS NOT NULL OR NOT/);
-      assert.deepEqual(params[1], ['スタンダード', 'プレミアム', 'EP継続']);
+      assert.match(sql, /EXCLUDED\.student_id = ANY\(\$8::text\[\]\) OR NOT/);
+      assert.deepEqual(params[1], ['スタンダード', 'プレミアム', 'EP継続', '退会']);
       assert.deepEqual(params[2], params[1]);
-      assert.deepEqual(params[6], [22000, 55000, 5980]);
+      assert.deepEqual(params[6], [22000, 55000, 5980, null]);
+      assert.deepEqual(params[7], ['EP-A', 'EP-B', 'EP-C', 'EP-D']);
     } },
     cycle: 1,
     automaticResultsByStudent: new Map([
-      ['EP-A', { result: 'スタンダード', automationEligible: true, entryPlanRevenueAmount: 22000 }],
-      ['EP-B', { result: 'プレミアム', automationEligible: true, entryPlanRevenueAmount: 55000 }],
-      ['EP-C', { result: 'EP継続', automationEligible: true, entryPlanRevenueAmount: 5980 }],
+      ['EP-A', { result: 'スタンダード', automationEligible: true, entryPlan: true, entryPlanRevenueAmount: 22000 }],
+      ['EP-B', { result: 'プレミアム', automationEligible: true, entryPlan: true, entryPlanRevenueAmount: 55000 }],
+      ['EP-C', { result: 'EP継続', automationEligible: true, entryPlan: true, entryPlanRevenueAmount: 5980 }],
+      ['EP-D', { result: '退会', automationEligible: true, entryPlan: true, entryPlanRevenueAmount: null }],
     ]),
   });
 });

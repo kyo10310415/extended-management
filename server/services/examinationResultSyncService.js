@@ -124,7 +124,7 @@ export function buildAutomaticExaminationSyncPayloads({
 
       if (isEntryPlan) {
         const cycle = getEntryPlanExaminationCycle(adjustedMonths);
-        if (!cycle || !isActiveExaminationStudent(student)) continue;
+        if (!cycle) continue;
         const studentId = String(student.studentId ?? '').trim();
         if (!studentId) continue;
         const result = getAutomaticResult(
@@ -132,9 +132,16 @@ export function buildAutomaticExaminationSyncPayloads({
           studentId,
           entryPlanBaselineRow
         );
-        if (result.automationEligible && ENTRY_PLAN_EXAMINATION_RESULTS.includes(result.result)) {
+        const isWithdrawal = result.result === '退会';
+        const hasEligibleStatus = isActiveExaminationStudent(student)
+          || (isWithdrawal && student.status === '正規退会');
+        if (
+          result.automationEligible && hasEligibleStatus
+          && (isWithdrawal || ENTRY_PLAN_EXAMINATION_RESULTS.includes(result.result))
+        ) {
           payloads.get(cycle).set(studentId, {
             ...result,
+            entryPlan: true,
             entryPlanRevenueAmount: getExaminationRevenueAmount(ENTRY_PLAN_NAME, result.result),
           });
         }
@@ -207,6 +214,7 @@ export async function applyAutomaticExaminationResults({
   });
   const automationEligibility = entries.map(() => true);
   const entryPlanRevenueAmounts = entries.map(([, value]) => value.entryPlanRevenueAmount ?? null);
+  const entryPlanStudentIds = entries.filter(([, value]) => value.entryPlan).map(([id]) => id);
   const mappedCount = automaticResults.filter(Boolean).length;
   const examinationResultColumn = `examination_result_${cycle}`;
   const manualOverrideColumn = `examination_result_manual_override_${cycle}`;
@@ -217,7 +225,7 @@ export async function applyAutomaticExaminationResults({
   const revenueCompletedColumn = `revenue_extension_completed_${cycle}`;
   const revenueAmountColumn = `revenue_extension_amount_${cycle}`;
   const manualResultIsLocked = `COALESCE(student_extensions.${manualOverrideColumn}, FALSE)
-         AND (EXCLUDED.${revenueAmountColumn} IS NOT NULL OR NOT (
+         AND (EXCLUDED.student_id = ANY($8::text[]) OR NOT (
            COALESCE(BTRIM(student_extensions.${examinationResultColumn}), '')
              = ANY($5::text[])
          ))`;
@@ -267,7 +275,7 @@ export async function applyAutomaticExaminationResults({
        END,
        ${manualOverrideColumn} = CASE
          WHEN COALESCE(student_extensions.${manualOverrideColumn}, FALSE)
-          AND EXCLUDED.${revenueAmountColumn} IS NULL
+          AND NOT (EXCLUDED.student_id = ANY($8::text[]))
           AND COALESCE(BTRIM(student_extensions.${examinationResultColumn}), '')
               = ANY($5::text[])
            THEN FALSE
@@ -324,6 +332,7 @@ export async function applyAutomaticExaminationResults({
       AUTOMATICALLY_OVERRIDABLE_MANUAL_RESULTS,
       DISCORD_NOTIFICATION_RESULTS,
       entryPlanRevenueAmounts,
+      entryPlanStudentIds,
     ]
   );
 
