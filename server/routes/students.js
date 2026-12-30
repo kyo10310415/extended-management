@@ -7,6 +7,7 @@ import {
 } from '../services/examinationResultSyncService.js';
 import {
   isValidExecutiveCheck,
+  portalRenewalCondition,
   processPendingExaminationAutomations,
 } from '../services/examinationAutomationService.js';
 import {
@@ -237,6 +238,9 @@ router.post('/:studentId', async (req, res) => {
   } = req.body;
   const cycleNumber = parseCycle(cycle ?? 1);
   const examinationResultWasManuallyChanged = examination_result_manually_changed === true;
+  if (process.env.TUTOR_PORTAL_ENABLED === 'true' && examinationResultWasManuallyChanged) {
+    return res.status(409).json({ success: false, error: '審査結果はTutorポータルから提出・訂正申請してください。' });
+  }
   const discordNotificationWasRequested = send_discord_notification === true;
   const executiveCheckWasProvided = Object.prototype.hasOwnProperty.call(
     req.body,
@@ -320,12 +324,13 @@ router.post('/:studentId', async (req, res) => {
     const notesCol = `notes_${cycleNumber}`;
 
     if (executiveCheckWasProvided && executive_check === '確認済') {
+      const params = [studentId];
       const revenueStatus = await pool.query(
         `SELECT COALESCE(${revenueCompletedCol}, FALSE) AS completed,
                 ${revenueEndMonthCol} AS end_month
            FROM student_extensions
-          WHERE student_id = $1`,
-        [studentId]
+          WHERE student_id = $1 ${portalRenewalCondition(cycleNumber, params)}`,
+        params
       );
       if (
         revenueStatus.rows[0]?.completed !== true

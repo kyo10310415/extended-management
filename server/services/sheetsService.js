@@ -796,8 +796,7 @@ async function fetchLessonReservationRows() {
   lessonRowsFetchPromise = (async () => {
     const auth = getAuth();
     if (!auth) {
-      console.warn('⚠️ Google Sheets authentication not configured for lesson dates');
-      return [];
+      throw new Error('Google Sheets authentication not configured for lesson dates');
     }
 
     const sheets = google.sheets({ version: 'v4', auth });
@@ -825,7 +824,7 @@ async function fetchLessonReservationRows() {
  * レッスン予約データから、表示月の全レッスン日を学籍番号別に取得する。
  * シート構造: B列=学籍番号、E列=レッスン日（1行目からデータ）
  */
-export async function fetchLessonDatesForMonth(monthOffset = 0) {
+export async function fetchLessonDatesForMonth(monthOffset = 0, { strict = false } = {}) {
   const targetYearMonth = getLessonTargetYearMonth(monthOffset);
 
   try {
@@ -835,6 +834,7 @@ export async function fetchLessonDatesForMonth(monthOffset = 0) {
 
     return { targetYearMonth, lessonDatesByStudent };
   } catch (error) {
+    if (strict) throw new Error('Lesson dates unavailable');
     console.error('❌ Error fetching lesson dates from Google Sheets:', error.message);
     return { targetYearMonth, lessonDatesByStudent: {} };
   }
@@ -1112,6 +1112,7 @@ export async function fetchSuspensionData({ strict = false } = {}) {
     
     const auth = getAuth();
     if (!auth) {
+      if (strict) throw new Error('Suspension history unavailable');
       console.warn('⚠️  Google Sheets authentication not configured, returning empty data');
       return {};
     }
@@ -1154,9 +1155,6 @@ export async function fetchSuspensionData({ strict = false } = {}) {
     const rows = response.data.values || [];
     
     console.log(`📊 Total rows fetched: ${rows.length}`);
-    console.log(`📋 Header row: ${JSON.stringify(rows[0])}`);
-    console.log(`📋 First data row: ${JSON.stringify(rows[1])}`);
-    console.log(`📋 Second data row: ${JSON.stringify(rows[2])}`);
     
     // ヘッダー行をスキップ
     const dataRows = rows.slice(1);
@@ -1180,12 +1178,6 @@ export async function fetchSuspensionData({ strict = false } = {}) {
       if (studentId && studentId.startsWith('OLST')) {
         // OLST240082-OG → OLTS240082-OG に変換
         studentId = studentId.replace(/^OLST/, 'OLTS');
-      }
-      
-      // デバッグ: 最初の10件を詳細ログ出力
-      if (index < 10) {
-        console.log(`  [${index}] Raw row data (first 11 columns):`, JSON.stringify(row.slice(0, 11)));
-        console.log(`    → rawStudentId="${rawStudentId}", normalized="${studentId}", startDate="${suspensionStartDate}", months=${suspensionMonths}`);
       }
       
       if (studentId && suspensionMonths > 0) {
@@ -1214,14 +1206,6 @@ export async function fetchSuspensionData({ strict = false } = {}) {
           rowIndex: index + 1, // 実際の行番号（ヘッダーを考慮）
         });
         
-        // マッチした場合も表示
-        if (index < 10) {
-          console.log(`    ✅ Added to suspensionData (total: ${suspensionData[studentId].suspensionMonths} months)`);
-        }
-      } else {
-        if (index < 10) {
-          console.log(`    ❌ Skipped (studentId="${studentId}", months=${suspensionMonths})`);
-        }
       }
     });
 

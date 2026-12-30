@@ -27,8 +27,11 @@ import forcedWithdrawalsRoutes from './routes/forced-withdrawals.js';
 import { createKpiSettingsRouter } from './routes/kpi-settings.js';
 import { createExaminationHistoryRouter } from './routes/examination-history.js';
 import { createMonthlyTargetsRouter } from './routes/monthly-targets.js';
+import { checkPortalSchema, createPortalRoutes, createReviewAdminRoutes, loadTargets, portalEnabled } from './routes/tutor-portal.js';
+import { processPendingExaminationDiscordNotifications } from './services/examinationResultSyncService.js';
+import { processPendingExaminationAutomations } from './services/examinationAutomationService.js';
 import { fetchStudents } from './services/notionService.js';
-import { fetchSuspensionData } from './services/sheetsService.js';
+import { fetchSuspensionData, fetchLessonDatesForMonth, getLessonDatesForStudent } from './services/sheetsService.js';
 import { fetchProStartDates, calculateProPlanMonths } from './services/proPlanExternalService.js';
 import { calculateMonthsElapsed, calculateEffectiveSuspensionMonths } from './utils/dateUtils.js';
 import { getDefaultKpiTargetRate } from './services/kpiSettingsService.js';
@@ -74,6 +77,20 @@ pool.query('SELECT NOW()', (err, res) => {
   }
 });
 
+// Authenticate internal calls before parsing the body or applying browser CORS.
+const portal = {
+  pool,
+  notify: processPendingExaminationDiscordNotifications,
+  automate: processPendingExaminationAutomations,
+  getTargets: month => loadTargets({
+    pool, fetchSuspensionData, fetchProStartDates, fetchLessonDatesForMonth, getLessonDatesForStudent,
+    lessonMonths: calculateMonthsElapsed, suspensionMonths: calculateEffectiveSuspensionMonths,
+    proMonths: calculateProPlanMonths,
+  }, month),
+};
+app.use('/internal/tutor-portal', createPortalRoutes(portal));
+if (portalEnabled()) await checkPortalSchema(pool);
+
 // Middleware
 app.use(cors({ origin: ssoConfiguration.appOrigin, credentials: true }));
 app.use(express.json());
@@ -85,7 +102,8 @@ app.use('/integrations/chatgpt/v1', chatgptReader.expressHandler({ catalog: chat
 // SSO Authentication (must be before routes)
 app.use(createSsoAuthMiddleware(ssoConfiguration));
 app.use(createCrewAccessMiddleware({ queryable: pool }));
-app.get('/api/auth/me', (req, res) => res.json({ role: req.user.role }));
+app.get('/api/auth/me', (req, res) => res.json({ role: req.user.role, ...(portalEnabled() && { tutorPortal: true }) }));
+app.use('/api/tutor-portal/corrections', createReviewAdminRoutes(portal));
 app.get('/api/crew/students', createCrewStudentsHandler({ queryable: pool }));
 
 // Serve static files from dist directory

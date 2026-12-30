@@ -62,6 +62,9 @@ router.post('/incomplete-list', async (req, res) => {
  * 審査結果フォームの送信状況を確認
  */
 router.post('/check-examination-form', async (req, res) => {
+  if (process.env.TUTOR_PORTAL_ENABLED === 'true') {
+    return res.status(410).json({ success: false, error: '旧フォームの受付は終了しました。' });
+  }
   try {
     const { studentId } = req.body;
     

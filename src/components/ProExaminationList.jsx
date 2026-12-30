@@ -1,4 +1,4 @@
-import { useIsCrew } from '../session'
+import { useIsCrew, useTutorPortal } from '../session'
 import { requestStudentUpdate } from '../utils/studentUpdate'
 import { useState, useEffect, useMemo } from 'react'
 import StudentTable from './StudentTable'
@@ -6,6 +6,7 @@ import ExaminationHistoryExport from './ExaminationHistoryExport'
 
 function ProExaminationList() {
   const isCrew = useIsCrew()
+  const tutorPortal = useTutorPortal()
   const [students, setStudents] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -117,7 +118,7 @@ function ProExaminationList() {
       console.log('  更新データ:', updatedData);
       
       // 審査結果が入力された場合、フォームの送信状況を確認
-      if (!isCrew && updatedData.examination_result) {
+      if (!tutorPortal && !isCrew && updatedData.examination_result) {
         console.log('  📋 審査結果が入力されました。フォームの送信状況を確認中...');
         
         try {

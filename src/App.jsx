@@ -13,6 +13,7 @@ import KpiHistory from './components/KpiHistory'
 import KpiChart from './components/KpiChart'
 import KpiByTutor from './components/KpiByTutor'
 import ForcedWithdrawalList from './components/ForcedWithdrawalList'
+import ReviewCorrections from './components/ReviewCorrections'
 import { SessionContext } from './session'
 
 function App() {
@@ -41,6 +42,7 @@ function App() {
     setVisitedTabs(prev => new Set([...prev, tabId]))
   }
 
+  const canDecide = session?.tutorPortal && session.role === 'admin'
   const tabs = [
     { id: 'dashboard', name: 'ダッシュボード', icon: '📊' },
     { id: 'hearing', name: 'ヒアリング一覧', icon: '🎤' },
@@ -49,6 +51,7 @@ function App() {
     { id: 'pro-hearing', name: 'Proヒアリング', icon: '🎯' },
     { id: 'pro-examination', name: 'Pro延長審査', icon: '📝' },
     { id: 'pro-examination-advanced', name: 'Pro審査(4回目〜)', icon: '🔄' },
+    ...(canDecide ? [{ id: 'review-corrections', name: '審査結果の訂正申請', icon: '✏️' }] : []),
     { id: 'suspension', name: '休会歴一覧', icon: '⏸️' },
     { id: 'forced-withdrawals', name: '強制退会一覧', icon: '🚪' },
     { id: 'lifetime-members', name: '永久会員', icon: '👑' },
@@ -139,6 +142,7 @@ function App() {
           一度開いたタブは display:none で隠すだけ（unmountしない）
           → useEffect の再実行・APIの再fetchが発生しない */}
       <main className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {canDecide && activeTab === 'review-corrections' && <ReviewCorrections />}
         {tabContents.map(({ id, component }) =>
           visitedTabs.has(id) ? (
             <div key={id} style={{ display: activeTab === id ? 'block' : 'none' }}>
