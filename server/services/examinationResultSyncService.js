@@ -546,6 +546,18 @@ async function performFullAutomaticExaminationResultSync({
   pool,
   monthOffsets,
 }) {
+  if (process.env.TUTOR_PORTAL_ENABLED === 'true') {
+    // Stop form ingestion, not the independent retries of already committed work.
+    const [discordNotifications, examinationAutomations] = await Promise.allSettled([
+      processPendingExaminationDiscordNotifications({ pool }),
+      processPendingExaminationAutomations({ pool }),
+    ]);
+    const success = [discordNotifications, examinationAutomations].every(
+      result => result.status === 'fulfilled' && result.value.success
+    );
+    if (!success) console.error('[Tutor Portal] Some pending review operations need retry');
+    return { success, syncedCount: 0, mappedCount: 0, formDisabled: true };
+  }
   const startedAt = Date.now();
   console.log(
     `🔄 Starting 30-minute examination result sync `

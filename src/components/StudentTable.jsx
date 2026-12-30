@@ -1,4 +1,4 @@
-import { useIsCrew } from '../session'
+import { useIsCrew, useTutorPortal } from '../session'
 import { useState, useMemo, useCallback } from 'react'
 import { isExaminationOverdue } from '../utils/examinationStatus'
 import { ENTRY_PLAN_EXAMINATION_RESULTS } from '../../shared/entryPlanExamination.js'
@@ -13,6 +13,7 @@ function StudentTable({
   entryPlan = false,
 }) {
   const isCrew = useIsCrew()
+  const tutorPortal = useTutorPortal()
   const [editingStudent, setEditingStudent] = useState(null)
   const [formData, setFormData] = useState({})
   const [originalExaminationResult, setOriginalExaminationResult] = useState('')
@@ -416,7 +417,8 @@ function StudentTable({
                     <td className="px-2 py-1 whitespace-nowrap">
                       {isEditing ? (
                         <select
-                          disabled={isCrew}
+                          disabled={isCrew || tutorPortal}
+                          title={tutorPortal ? '審査結果の提出と訂正申請はTutorポータルで行ってください' : undefined}
                           value={formData.examination_result}
                           onChange={(e) => setFormData({ ...formData, examination_result: e.target.value })}
                           className="px-2 py-1 border border-gray-300 rounded text-xs w-full"

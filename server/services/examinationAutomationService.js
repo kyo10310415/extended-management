@@ -21,6 +21,17 @@ export function isValidExecutiveCheck(value) {
   return EXECUTIVE_CHECK_VALUES.includes(String(value ?? ''));
 }
 
+// A historical sales entry can outlive an approved correction to e.g. 退会.
+// Such an entry no longer authorizes sending a renewal to the student.
+export function portalRenewalCondition(cycle, params, env = process.env) {
+  if (env.TUTOR_PORTAL_ENABLED !== 'true') return '';
+  if (!isValidExtensionCycle(cycle)) throw new Error('Invalid review cycle');
+  params.push(['延長', ...ENTRY_PLAN_EXAMINATION_RESULTS]);
+  return `AND (examination_result_${cycle} = ANY($${params.length}::text[])
+    OR NOT EXISTS (SELECT 1 FROM tutor_portal_reviews r
+      WHERE r.student_id=student_extensions.student_id AND r.cycle=${cycle}))`;
+}
+
 function cycleColumns(cycle) {
   return {
     examinationResult: `examination_result_${cycle}`,
@@ -198,6 +209,7 @@ async function processStudentNotifications({ client, cycles, studentId }) {
           AND COALESCE(${columns.revenueCompleted}, FALSE)
           AND ${columns.revenueEndMonth} IS NOT NULL
           ${studentFilter}
+          ${portalRenewalCondition(cycle, params)}
         ORDER BY student_id`,
       params
     );
