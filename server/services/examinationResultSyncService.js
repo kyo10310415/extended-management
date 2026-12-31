@@ -22,6 +22,7 @@ import {
   isActiveExaminationStudent,
 } from '../utils/examinationCycle.js';
 import { ENTRY_PLAN_EXAMINATION_RESULTS } from '../../shared/entryPlanExamination.js';
+import { portalIntake } from '../utils/reviewIntake.js';
 
 export const MIN_EXTENSION_CYCLE = 1;
 export const MAX_EXTENSION_CYCLE = 10;
@@ -546,7 +547,7 @@ async function performFullAutomaticExaminationResultSync({
   pool,
   monthOffsets,
 }) {
-  if (process.env.TUTOR_PORTAL_ENABLED === 'true') {
+  if (portalIntake()) {
     // Stop form ingestion, not the independent retries of already committed work.
     const [discordNotifications, examinationAutomations] = await Promise.allSettled([
       processPendingExaminationDiscordNotifications({ pool }),

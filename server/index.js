@@ -102,7 +102,11 @@ app.use('/integrations/chatgpt/v1', chatgptReader.expressHandler({ catalog: chat
 // SSO Authentication (must be before routes)
 app.use(createSsoAuthMiddleware(ssoConfiguration));
 app.use(createCrewAccessMiddleware({ queryable: pool }));
-app.get('/api/auth/me', (req, res) => res.json({ role: req.user.role, ...(portalEnabled() && { tutorPortal: true }) }));
+app.get('/api/auth/me', (req, res) => res.json({
+  role: req.user.role,
+  ...(portalEnabled() && { tutorPortal: true }),
+  ...(portalEnabled() && process.env.TUTOR_PORTAL_FORM_MODE === 'true' && { reviewFormMode: true }),
+}));
 app.use('/api/tutor-portal/corrections', createReviewAdminRoutes(portal));
 app.get('/api/crew/students', createCrewStudentsHandler({ queryable: pool }));
 

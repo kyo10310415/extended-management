@@ -1,6 +1,7 @@
 import express from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import { monthlyTargets } from './monthly-targets.js';
+import { portalIntake } from '../utils/reviewIntake.js';
 import {
   check, ReviewError, validId, validStudentId, submitReview, submitCorrection, decideCorrection,
 } from '../services/tutorPortalReviews.js';
@@ -104,10 +105,11 @@ export async function loadTargets(deps, month, now = new Date()) {
   });
 }
 
-async function getMonthlyTargets({ pool, getTargets }) {
+async function getMonthlyTargets({ pool, getTargets }, formMode) {
   const month = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit',
   }).format(new Date());
+  if (formMode) return { month, data: [], formMode: true };
   const targets = await getTargets(month);
   const { rows } = await pool.query(
     `SELECT student_id,${resultColumns.join(',')} FROM student_extensions WHERE student_id=ANY($1::text[])`,
@@ -191,10 +193,11 @@ export function createPortalRoutes(deps, env = process.env) {
     res.status(error.status === 413 ? 413 : 400).json({ success: false, error: '入力を確認してください。' });
   });
   const listing = { pool: deps.pool, getTargets: cacheRoster(deps.getTargets) };
-  router.get('/targets', handler(() => getMonthlyTargets(listing)));
+  router.get('/targets', handler(() => getMonthlyTargets(listing, !portalIntake(env))));
   router.get('/history/:studentId', handler(req => getHistory(deps.pool, req.params.studentId)));
   router.get('/reports/:reportId', handler(req => getReport(deps.pool, req.params.reportId)));
   router.post('/reviews', handler(async req => {
+    check(portalIntake(env), 409, '審査結果は既存フォームから提出してください。');
     const saved = await submitReview(deps, req.body);
     if (saved) runPending(deps, req.body);
     return { report_id: req.body.report_id, status: 'applied' };

@@ -8,6 +8,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { checkPortalSchema, createPortalRoutes, createReviewAdminRoutes, loadTargets } from './tutor-portal.js';
 import { syncAllAutomaticExaminationResults } from '../services/examinationResultSyncService.js';
 import { portalRenewalCondition } from '../services/examinationAutomationService.js';
+import { portalIntake } from '../utils/reviewIntake.js';
 
 const token = randomBytes(32).toString('base64url');
 const enabled = { TUTOR_PORTAL_ENABLED: 'true', EXTENSION_API_TOKEN: token };
@@ -52,6 +53,19 @@ test('feature is disabled by default, never accepts a browser session or a share
   for (const role of ['crew', 'leader']) {
     assert.equal((await send('/admin', undefined, { 'X-Role': role })).status, 403);
   }
+});
+
+test('form mode suppresses targets and new reviews but retains authenticated history', async t => {
+  const env = { ...enabled, TUTOR_PORTAL_FORM_MODE: 'true' };
+  assert.equal(portalIntake(env), false);
+  assert.equal(portalIntake({ ...env, TUTOR_PORTAL_FORM_MODE: 'false' }), true);
+  const send = await localApi(t, { pool: { query: async () => ({ rows: [{ cycle: 1 }] }) } }, env);
+  const targets = await (await send('/internal/targets')).json();
+  assert.deepEqual(targets.data, []);
+  assert.equal(targets.formMode, true);
+  assert.equal((await send('/internal/reviews', review())).status, 409);
+  assert.equal((await send('/internal/history/' + studentId)).status, 200);
+  assert.equal((await send('/internal/history/' + studentId, undefined, { Authorization: '' })).status, 401);
 });
 
 test('invalid inputs fail before querying the target list, reviewing a hearing or writing anything', async t => {
